@@ -1,0 +1,86 @@
+x-airflow: &airflow
+  build: .
+  image: ridership-airflow:local
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Seoul
+    AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: Asia/Seoul
+    AIRFLOW__WEBSERVER__SECRET_KEY: local-dev-only
+    # 로컬 S3 호환 저장소를 쓰기 위한 Airflow AWS 연결. 실제 AWS 로 바꿀 때는 endpoint_url 만 빼면 된다.
+    AIRFLOW_CONN_LAKE_S3: '{"conn_type": "aws", "login": "lake", "password": "lake12345", "extra": {"endpoint_url": "http://s3:8333", "region_name": "ap-northeast-2"}}'
+    LAKE_BUCKET: lake
+    RIDERSHIP_API_URL: http://mock-api:8000
+    OUTPUT_DIR: /opt/airflow/output
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./sql:/opt/airflow/sql
+    - ./scripts:/opt/airflow/scripts
+    - ./tests:/opt/airflow/tests
+    - ./output:/opt/airflow/output
+  depends_on:
+    postgres:
+      condition: service_healthy
+    s3:
+      condition: service_started
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 3s
+      retries: 30
+
+  s3:
+    # S3 호환 오브젝트 스토리지 (AWS S3 대신 로컬에서 사용)
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - ./s3/s3.json:/etc/seaweedfs/s3.json:ro
+    ports:
+      - "8333:8333"
+  mock-api:
+    image: python:3.12-slim
+    command: python /app/server.py
+    environment:
+      FAILURE_RATE: ${FAILURE_RATE:-0.1}
+      FAIL_LINES: ${FAIL_LINES:-}
+    volumes:
+      - ./mock_api:/app:ro
+    ports:
+      - "8000:8000"
+
+  airflow-init:
+    <<: *airflow
+    command: bash -c "python /opt/airflow/scripts/create_bucket.py"
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: admin
+      _AIRFLOW_WWW_USER_PASSWORD: admin
+
+  airflow-webserver:
+    <<: *airflow
+    command: webserver
+    ports:
+      - "8080:8080"
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      mock-api:
+        condition: service_started

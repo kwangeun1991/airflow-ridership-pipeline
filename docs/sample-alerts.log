@@ -1,0 +1,2 @@
+[2026-12-02 22:14:55] 실패 알림 subway_ridership_daily.extract[6] 대상일 2026-11-30 시도 10회: 원천 API 일시 오류 HTTP 503
+[2026-12-02 22:14:56] 실패 알림 subway_ridership_daily.check_completeness 대상일 2026-11-30 시도 4회: 2026-11-30 이번 실행 실패 호선 [7], 파일 없는 호선 []. 원천 복구 후 실패한 태스크만 다시 실행하세요 (backfill --rerun-failed-tasks 또는 UI 에서 Clear).
